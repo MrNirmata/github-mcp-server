@@ -1632,6 +1632,34 @@ func Test_CreateBranch(t *testing.T) {
 			expectedErrMsg: "failed to get repository",
 		},
 		{
+			name: "missing default branch returns tool error",
+			mockedClient: MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
+				GetReposByOwnerByRepo: mockResponse(t, http.StatusOK, &github.Repository{
+					Name: new("repo"),
+				}),
+			}),
+			requestArgs: map[string]any{
+				"owner":  "owner",
+				"repo":   "repo",
+				"branch": "new-feature",
+			},
+			expectError:    true,
+			expectedErrMsg: "repository has no default branch",
+		},
+		{
+			name: "null default branch returns tool error",
+			mockedClient: MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
+				GetReposByOwnerByRepo: mockResponse(t, http.StatusOK, `{"name":"repo","default_branch":null}`),
+			}),
+			requestArgs: map[string]any{
+				"owner":  "owner",
+				"repo":   "repo",
+				"branch": "new-feature",
+			},
+			expectError:    true,
+			expectedErrMsg: "repository has no default branch",
+		},
+		{
 			name: "fail to get reference",
 			mockedClient: MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
 				GetReposGitRefByOwnerByRepoByRef: func(w http.ResponseWriter, _ *http.Request) {

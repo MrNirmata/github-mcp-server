@@ -1623,7 +1623,10 @@ func CreateBranch(t translations.TranslationHelperFunc) inventory.ServerTool {
 				}
 				defer func() { _ = resp.Body.Close() }()
 
-				fromBranch = *repository.DefaultBranch
+				fromBranch = repository.GetDefaultBranch()
+				if fromBranch == "" {
+					return utils.NewToolResultError("repository has no default branch; specify from_branch or initialize the repository with a commit"), nil, nil
+				}
 			}
 
 			// Get SHA of source branch
