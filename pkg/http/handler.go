@@ -233,6 +233,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Logger:            h.logger,
 		LogToolCalls:      h.config.LogToolCalls,
 		RepoAccessTTL:     h.config.RepoAccessCacheTTL,
+		// RegisterUIResources uses this to hide write-tool MCP App forms.
+		// Static --read-only and per-request readonly (URL or header) both apply.
+		ReadOnly: h.config.ReadOnly || ghcontext.IsReadonly(r.Context()),
 		// Capabilities (no list-changed advertising) are set by NewMCPServer;
 		// here we only supply the remote-specific schema cache.
 		ServerOptions: []github.MCPServerOption{

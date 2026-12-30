@@ -1962,3 +1962,107 @@ func TestMaxRequestBodySizeEnforcement(t *testing.T) {
 		assert.True(t, mcpServerFactoryCalled, "the MCP server should be constructed for an allowed request")
 	})
 }
+
+func TestHTTPReadOnlyHidesWriteUIResources(t *testing.T) {
+	if !github.UIAssetsAvailable() {
+		t.Skip("UI assets not built; run script/build-ui to enable this test")
+	}
+
+	apiHost, err := utils.NewAPIHost("https://api.github.com")
+	require.NoError(t, err)
+
+	writeUIResources := []string{
+		github.IssueWriteUIResourceURI,
+		github.PullRequestWriteUIResourceURI,
+		github.PullRequestEditUIResourceURI,
+	}
+
+	listResources := func(t *testing.T, cfg *ServerConfig, path string, headersToSet map[string]string) []string {
+		t.Helper()
+		handler := NewHTTPMcpHandler(
+			context.Background(),
+			cfg,
+			github.BaseDeps{},
+			translations.NullTranslationHelper,
+			slog.Default(),
+			apiHost,
+			WithScopeFetcher(allScopesFetcher{}),
+		)
+		router := chi.NewRouter()
+		handler.RegisterMiddleware(router)
+		handler.RegisterRoutes(router)
+
+		body := `{"jsonrpc":"2.0","id":1,"method":"resources/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"test","version":"1.0.0"},"io.modelcontextprotocol/clientCapabilities":{}}}}`
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		req.Header.Set(headers.ContentTypeHeader, headers.ContentTypeJSON)
+		req.Header.Set(headers.AcceptHeader, strings.Join([]string{headers.ContentTypeJSON, headers.ContentTypeEventStream}, ", "))
+		req.Header.Set(headers.MCPMethodHeader, "resources/list")
+		req.Header.Set(headers.MCPProtocolVersionHeader, inventory.ProtocolVersionMultiRoundTrip)
+		req.Header.Set(headers.AuthorizationHeader, "Bearer ghp_testtoken")
+		for k, v := range headersToSet {
+			req.Header.Set(k, v)
+		}
+
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, req)
+		require.Equal(t, http.StatusOK, response.Code, "response body: %s", response.Body.String())
+
+		responseBody := response.Body.String()
+		for line := range strings.SplitSeq(responseBody, "\n") {
+			if data, ok := strings.CutPrefix(line, "data: "); ok {
+				responseBody = data
+				break
+			}
+		}
+
+		var result struct {
+			Result struct {
+				Resources []struct {
+					URI  string `json:"uri"`
+					Name string `json:"name"`
+				} `json:"resources"`
+			} `json:"result"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(responseBody), &result), "response body: %s", response.Body.String())
+
+		uris := make([]string, 0, len(result.Result.Resources))
+		for _, resource := range result.Result.Resources {
+			uris = append(uris, resource.URI)
+		}
+		return uris
+	}
+
+	t.Run("default mode lists write UI resources", func(t *testing.T) {
+		uris := listResources(t, &ServerConfig{Version: "test"}, "/", nil)
+		assert.Contains(t, uris, github.GetMeUIResourceURI)
+		for _, uri := range writeUIResources {
+			assert.Contains(t, uris, uri)
+		}
+	})
+
+	t.Run("static read-only hides write UI resources", func(t *testing.T) {
+		uris := listResources(t, &ServerConfig{Version: "test", ReadOnly: true}, "/", nil)
+		assert.Contains(t, uris, github.GetMeUIResourceURI)
+		for _, uri := range writeUIResources {
+			assert.NotContains(t, uris, uri)
+		}
+	})
+
+	t.Run("readonly route hides write UI resources", func(t *testing.T) {
+		uris := listResources(t, &ServerConfig{Version: "test"}, "/readonly", nil)
+		assert.Contains(t, uris, github.GetMeUIResourceURI)
+		for _, uri := range writeUIResources {
+			assert.NotContains(t, uris, uri)
+		}
+	})
+
+	t.Run("readonly header hides write UI resources", func(t *testing.T) {
+		uris := listResources(t, &ServerConfig{Version: "test"}, "/", map[string]string{
+			headers.MCPReadOnlyHeader: "true",
+		})
+		assert.Contains(t, uris, github.GetMeUIResourceURI)
+		for _, uri := range writeUIResources {
+			assert.NotContains(t, uris, uri)
+		}
+	})
+}
